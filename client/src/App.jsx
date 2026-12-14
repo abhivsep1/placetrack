@@ -62,10 +62,12 @@ export default function App() {
         flash('Application added');
       }
       await load();
+      return true;
     } catch (err) {
       const info = toErrorInfo(err);
       setError(info.message);
       setFieldErrors(info.fieldErrors);
+      return false;
     }
   };
 

@@ -41,6 +41,21 @@ describe('Applications CRUD workflow', () => {
     expect(inDb.company).toBe('Infosys');
   });
 
+  test('gets an application by id', async () => {
+    const created = await request(app).post('/api/applications').send(sample({ status: 'Interview' }));
+    const inDb = await Application.findById(created.body.data._id);
+
+    const res = await request(app).get(`/api/applications/${inDb.id}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      _id: inDb.id,
+      company: inDb.company,
+      role: inDb.role,
+      status: inDb.status,
+    });
+  });
+
   test('ignores fields that are not allowed (mass-assignment protection)', async () => {
     const res = await request(app).post('/api/applications').send(sample({ createdAt: '2000-01-01', hacker: true }));
     expect(res.status).toBe(201);
@@ -65,10 +80,16 @@ describe('Applications CRUD workflow', () => {
     expect(search.body.data[0].company).toBe('Accenture');
   });
 
-  test('search with regex special characters does not crash', async () => {
-    const res = await request(app).get('/api/applications?search=(c++');
+  test.each([
+    ['c++', 'C++ Systems'],
+    ['(test', '(test Systems'],
+  ])('search treats regex special characters in "%s" literally', async (search, company) => {
+    await request(app).post('/api/applications').send(sample({ company }));
+
+    const res = await request(app).get('/api/applications').query({ search });
+
     expect(res.status).toBe(200);
-    expect(res.body.count).toBe(0);
+    expect(res.body.data.map((application) => application.company)).toEqual([company]);
   });
 
   test('updates status (pipeline move)', async () => {
@@ -87,6 +108,19 @@ describe('Applications CRUD workflow', () => {
     expect(inDb.company).toBe('Infosys');
   });
 
+  test('update with invalid status returns 400 and leaves the document unchanged', async () => {
+    const created = await request(app).post('/api/applications').send(sample());
+    const id = created.body.data._id;
+    const before = await Application.findById(id);
+
+    const res = await request(app).put(`/api/applications/${id}`).send({ status: 'Hired' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errors[0].field).toBe('status');
+    const after = await Application.findById(id);
+    expect(after.toJSON()).toEqual(before.toJSON());
+  });
+
   test('get / update / delete a non-existent id returns 404', async () => {
     const id = new mongoose.Types.ObjectId().toString();
     expect((await request(app).get(`/api/applications/${id}`)).status).toBe(404);
@@ -101,7 +135,7 @@ describe('Applications CRUD workflow', () => {
     expect(await Application.countDocuments()).toBe(0);
   });
 
-  test('stats counts by status and upcoming dates', async () => {
+  test('GET /stats is not captured by /:id and returns counts by status', async () => {
     const soon = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
     const later = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
     await request(app).post('/api/applications').send(sample({ status: 'OA', nextDate: soon }));

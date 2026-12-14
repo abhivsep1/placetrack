@@ -62,8 +62,8 @@ export default function ApplicationForm({ initial, onSubmit, onCancel, serverErr
     };
     setSaving(true);
     try {
-      await onSubmit(payload);
-      if (!initial) setForm(empty);
+      const saved = await onSubmit(payload);
+      if (!initial && saved) setForm(empty);
     } finally {
       setSaving(false);
     }
