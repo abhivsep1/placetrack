@@ -138,52 +138,57 @@ Manual testing of the UI workflows (add, edit, inline status change, delete, sea
 
 ### Bugs found & fixed
 
-<!-- Fill in with the real bugs you hit. Examples of the kind of thing to note: -->
-- `GET /api/applications/stats` was matched by the `/:id` route and returned "Invalid application id". Fixed by declaring `/stats` before `/:id`.
-- Searching for `c++` crashed the regex (`Invalid regular expression`). Fixed by escaping user input before building the `RegExp`.
-- <!-- add yours -->
+- **Form lost user input on failed save:** `App.jsx` caught API errors without signalling failure, so `ApplicationForm` reset even when the save was rejected. Fixed by making `handleSubmit` return `true`/`false` and only resetting the form on success.
+- **Stats endpoint captured by `/:id` route:** `/stats` declared after `/:id` was treated as an id and rejected with 400. Fixed by declaring `/stats` first; regression test added.
 
 ## Screenshots / Demo
 
-<!-- Add screenshots to docs/screenshots and keep these links, or link a Loom video -->
-| Dashboard | Validation errors |
-|---|---|
-| ![Dashboard](docs/screenshots/dashboard.png) | ![Validation](docs/screenshots/validation.png) |
-
-Demo video: <!-- Loom / Drive link -->
+Screenshots are in [`docs/screenshots/`](docs/screenshots/):
+- Main dashboard with stats bar, form and application list
+- Form-reset bug before the fix (error shown, input lost) and after the fix (input kept)
+- Stats endpoint 400 error during debugging
 
 ## AI Development Experience – Code0
 
-<!-- WRITE THIS YOURSELF after actually using Code0. Keep it honest. A few sentences:
-     how you used it, where it was useful, where you had to correct it, and how you verified its output. -->
+I used Code0 (CodeZero) in VS Code with the GitHub Copilot CLI as the agent backend, in "asks first" mode so every change was shown as a diff and approved by me before being applied. I used it mainly as a reviewer and debugging partner: describing bugs as observed vs expected behaviour, asking for root cause before any fix, and asking it to critique its own output (e.g. whether tests could pass for the wrong reason). Every suggestion was checked against the code and in the running app or test suite. Where I disagreed with a suggestion, I recorded the reasoning instead of applying it.
 
 ### Specific tasks where Code0 was used
 
-<!-- Use 3–5 REAL tasks. For each one, cover:
-     Task / What I asked Code0 / How it helped / What I verified independently / Outcome -->
+**1. Codebase review – found a real UI bug**
+- **Prompt:** Asked for an architecture summary, the end-to-end flow of the "Add application" form across files, where validation lives and why, and any risks, without changing code.
+- **How Code0 helped:** Mapped the flow React form → Axios service → route → validator → controller → Mongoose model. It also flagged that `App.jsx` swallowed submission errors, so `ApplicationForm` reset even when the API rejected a save. It also noted missing auth, missing pagination, and that the future-date rule lives only in the HTTP validator.
+- **What I verified:** Opened the files it named to confirm the flow. Reproduced the bug by stopping the API and submitting the form: the error appeared and the input was wiped.
+- **Outcome:** Led to fix #2.
 
-**1. <Task name>**
-- **Prompt / request:**
-- **How Code0 helped:**
-- **What I verified myself:**
-- **Outcome:**
+**2. Fixing the form-reset bug**
+- **Prompt:** Gave the reproduction steps and asked for a fix where the form resets only after a confirmed save, with an explicit success/failure contract instead of relying on exceptions, and the diff shown before applying.
+- **How Code0 helped:** `handleSubmit` now returns `true`/`false`; the form resets only when `saved` is true; edit mode is unchanged.
+- **What I verified:** Reviewed the diff. With the API stopped, the form keeps the input; with the API running, the form clears and the new row appears.
+- **Outcome:** Fixed in `client/src/App.jsx` and `client/src/components/ApplicationForm.jsx`.
 
-**2. <Task name>**
-- **Prompt / request:**
-- **How Code0 helped:**
-- **What I verified myself:**
-- **Outcome:**
+**3. Debugging the stats endpoint**
+- **Prompt:** Bug report with the observed 400 response vs the expected 200; asked for root cause and an explanation before any fix.
+- **How Code0 helped:** Explained that Express matches routes in declaration order, so `/stats` was captured by `/:id` and failed ObjectId validation. Proposed moving `/stats` above `/:id`, and suggested a regression test.
+- **What I verified:** Called the endpoint directly, confirmed the stats bar rendered again, and ran the test suite.
+- **Outcome:** Fixed in `server/src/routes/applicationRoutes.js`.
 
-**3. <Task name>**
-- **Prompt / request:**
-- **How Code0 helped:**
-- **What I verified myself:**
-- **Outcome:**
+**4. Writing regression and coverage tests**
+- **Prompt:** Asked for integration tests covering GET by id, a regression for the stats route order, regex special characters in search, and invalid status on update, checking DB state directly rather than only the HTTP response. Then asked it to review whether any test could pass for the wrong reason.
+- **How Code0 helped:** Added the tests in the existing Supertest style and reviewed them for false positives.
+- **What I verified:** Ran `npm test`. ⚠ [If you did it: reintroduced the route-order bug, confirmed the regression test failed, then restored the fix.]
+- **Outcome:** New tests in `server/tests/applications.test.js`; suite passing.
+
+**5. AI code review of error handling**
+- **Prompt:** Asked for a PR-style review of `errorHandler.js` and the controller, ranked by severity, with suggestions only.
+- **How Code0 helped:** Flagged that non-500 errors return `err.message` to the client, the 404 echoes the full URL including query strings, CastError exposes schema field names, and try/catch is duplicated across handlers.
+- **What I verified / decided:** Checked each finding against the code. I agree the message passthrough and URL echo are information-leak risks and logged them as follow-ups. I chose not to add an async wrapper now: all handlers already forward errors correctly, so it improves maintainability rather than fixing a bug.
+- **Outcome:** Findings recorded under Known Limitations.
 
 ## Known Limitations / Future Work
 
-- No user authentication: all applications are shared by anyone using the same database. Next step would be JWT auth with per-user data.
-- No pagination: fine for a single student's few dozen applications, but the list endpoint would need `limit`/`skip` for large data.
-- Dates are stored in UTC and the "next 7 days" window is calculated on the server, so there can be an edge case of a few hours across timezones.
-- No frontend automated tests yet (React Testing Library would be the next addition).
-- No reminders or notifications for upcoming dates.
+- No authentication: all applications are shared by anyone using the same database. Next step: JWT auth with per-user data.
+- No pagination on the list endpoint.
+- Future-date rule for `appliedDate` is enforced in the HTTP validator but not in the Mongoose schema.
+- Error handler returns `err.message` for non-500 errors and echoes the request URL on 404; should return generic messages for untrusted errors (found in AI review).
+- Dates are stored in UTC; the "next 7 days" window can be off by a few hours across timezones.
+- No frontend automated tests yet.
